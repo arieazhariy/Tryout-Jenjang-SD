@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pintarceria-sd-v1';
+const CACHE_NAME = 'pintarceria-sd-v2';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
