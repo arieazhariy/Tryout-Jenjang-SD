@@ -1085,11 +1085,24 @@
 
         statusBox.textContent = '🤖 AI sedang menganalisis ' + maxPages + ' halaman & menyusun soal per mata pelajaran...';
 
-        const promptInstruction = subMode === 'auto'
-          ? 'Kamu adalah guru SD ahli pembuat soal ujian sumatif. Baca materi/kisi-kisi berikut yang bisa berisi BANYAK mata pelajaran sekaligus. Identifikasi setiap mata pelajaran di dalamnya, lalu buat ' + qCount + ' soal pilihan ganda untuk MASING-MASING mata pelajaran yang ditemukan (untuk Kelas ' + targetGrade + ' SD).'
-          : 'Kamu adalah guru SD ahli pembuat soal ujian sumatif. Buat ' + qCount + ' soal pilihan ganda untuk mata pelajaran "' + subMode + '" Kelas ' + targetGrade + ' SD berdasarkan materi berikut.';
+        const existingSample = questions
+          .filter(function(q) { return subMode === 'auto' || q.subject.toLowerCase() === subMode.toLowerCase(); })
+          .slice(0, 15)
+          .map(function(q) { return '- ' + q.question; })
+          .join('\n');
 
-        const prompt = promptInstruction + '\n' +
+        const varietyRules =
+          'Aturan Kualitas & Variasi Soal:\n' +
+          '1. Buat soal yang SANGAT BERVARIASI: gabungkan soal cerita kehidupan sehari-hari anak SD, studi kasus singkat, penerapan konsep, serta penalaran—jangan hanya definisi hafalan.\n' +
+          '2. Setiap nomor soal wajib menguji indikator/topik yang berbeda dari kisi-kisi serta memakai nama tokoh, angka, dan kalimat pembuka yang beragam.\n' +
+          '3. DILARANG mengulang atau membuat soal yang mirip dengan daftar soal yang sudah ada di bank soal berikut:\n' +
+          (existingSample || '(Belum ada soal sebelumnya)') + '\n';
+
+        const promptInstruction = subMode === 'auto'
+          ? 'Kamu adalah guru SD ahli pembuat soal ujian sumatif. Baca materi/kisi-kisi berikut yang bisa berisi BANYAK mata pelajaran sekaligus. Identifikasi setiap mata pelajaran di dalamnya, lalu buat ' + qCount + ' soal pilihan ganda yang unik dan bervariasi untuk MASING-MASING mata pelajaran yang ditemukan (untuk Kelas ' + targetGrade + ' SD).'
+          : 'Kamu adalah guru SD ahli pembuat soal ujian sumatif. Buat ' + qCount + ' soal pilihan ganda yang unik dan bervariasi untuk mata pelajaran "' + subMode + '" Kelas ' + targetGrade + ' SD berdasarkan materi berikut.';
+
+        const prompt = promptInstruction + '\n' + varietyRules +
           'Kembalikan HANYA JSON array murni tanpa markdown, dengan format persis:\n' +
           '[\n' +
           '  {\n' +
@@ -1106,7 +1119,13 @@
         const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=' + encodeURIComponent(apiKey), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: {
+              temperature: 0.85,
+              topP: 0.95
+            }
+          })
         });
 
         const data = await res.json();
@@ -1121,9 +1140,22 @@
 
         const summaryMap = {};
         let addedCount = 0;
+        let skippedDup = 0;
+        const normalizeText = function(t) {
+          return String(t || '').toLowerCase().replace(/[^a-z0-9\s]/g, '').replace(/\s+/g, ' ').trim();
+        };
+        const existingNormSet = new Set(questions.map(function(q) { return normalizeText(q.question); }));
 
         generated.forEach(function(item, idx) {
           if (!item || !item.question || !Array.isArray(item.options) || item.options.length < 2) return;
+          const qText = String(item.question).trim();
+          const qNorm = normalizeText(qText);
+          if (existingNormSet.has(qNorm)) {
+            skippedDup++;
+            return;
+          }
+          existingNormSet.add(qNorm);
+
           const cleanSub = String(item.subject || (subMode !== 'auto' ? subMode : 'Umum')).trim();
           let existingSub = subjects.find(function(s) { return s.name.toLowerCase() === cleanSub.toLowerCase(); });
           if (!existingSub) {
@@ -1136,7 +1168,7 @@
             id: 'pdf_' + Date.now() + '_' + idx,
             subject: existingSub.name,
             grade: String(item.grade || targetGrade),
-            question: String(item.question).trim(),
+            question: qText,
             options: slicedOpts,
             answer: Math.min(Math.max(Number(item.answer) || 0, 0), slicedOpts.length - 1),
             explanation: String(item.explanation || '')
@@ -1152,7 +1184,7 @@
         renderBankList();
 
         const breakdown = Object.keys(summaryMap).map(function(k) { return k + ' (' + summaryMap[k] + ' soal)'; }).join(', ');
-        statusBox.textContent = '✅ Berhasil membuat ' + addedCount + ' soal baru! Rincian: ' + breakdown;
+        statusBox.textContent = '✅ Berhasil membuat ' + addedCount + ' soal baru!' + (skippedDup > 0 ? ' (' + skippedDup + ' soal kembar dilewati).' : '') + ' Rincian: ' + breakdown;
         playSoundEffect('win');
       } catch (err) {
         statusBox.textContent = '❌ Terjadi kesalahan: ' + err.message;
