@@ -85,6 +85,7 @@
 
         <nav class="flex items-center gap-1.5">
           <button type="button" id="tabHome" onclick="switchView('home')" class="btn-bouncy px-3 py-1.5 rounded-xl font-bold text-xs sm:text-sm bg-orange-500 text-white shadow">🏠 Beranda</button>
+          <button type="button" id="tabReports" onclick="switchView('reports')" class="btn-bouncy px-3 py-1.5 rounded-xl font-bold text-xs sm:text-sm bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600">📋 Laporan (<span id="navReportCount">0</span>)</button>
           <button type="button" id="tabBank" onclick="switchView('bank')" class="btn-bouncy px-3 py-1.5 rounded-xl font-bold text-xs sm:text-sm bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600">📚 Upload PDF &amp; Soal</button>
         </nav>
       </div>
@@ -405,6 +406,43 @@
       </div>
     </section>
 
+    <!-- ==================== VIEW 5: REPORTS HISTORY ==================== -->
+    <section id="viewReports" class="hidden space-y-6">
+      <div class="bg-white dark:bg-slate-800 rounded-3xl p-6 border-2 border-sky-200 dark:border-slate-700 shadow-sm space-y-5">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-2xl font-bold text-slate-800 dark:text-white">📋 Riwayat Hasil Ujian &amp; Laporan</h2>
+            <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400">Semua hasil tryout tersimpan otomatis di perangkat ini meskipun aplikasi ditutup atau dimuat ulang.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <select id="filterReportSubject" onchange="renderReportsView()" class="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-700 text-xs font-bold">
+              <option value="ALL">Semua Mata Pelajaran</option>
+            </select>
+            <button type="button" onclick="clearAllReports()" class="btn-bouncy px-3.5 py-2 rounded-xl bg-rose-100 hover:bg-rose-200 text-rose-700 font-bold text-xs">
+              🗑️ Hapus Semua Laporan
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div class="p-4 rounded-2xl bg-sky-50 dark:bg-sky-900/30 border border-sky-200 dark:border-sky-800">
+            <div class="text-xs font-bold text-sky-700 dark:text-sky-300">TOTAL TRYOUT TERSIMPAN</div>
+            <div class="text-2xl font-display font-bold text-sky-700 dark:text-sky-300 mt-1" id="reportStatCount">0</div>
+          </div>
+          <div class="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-900/30 border border-emerald-200 dark:border-emerald-800">
+            <div class="text-xs font-bold text-emerald-700 dark:text-emerald-300">RATA-RATA NILAI</div>
+            <div class="text-2xl font-display font-bold text-emerald-700 dark:text-emerald-300 mt-1" id="reportStatAvg">0</div>
+          </div>
+          <div class="p-4 rounded-2xl bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800">
+            <div class="text-xs font-bold text-amber-700 dark:text-amber-300">NILAI TERTINGGI</div>
+            <div class="text-2xl font-display font-bold text-amber-700 dark:text-amber-300 mt-1" id="reportStatBest">0</div>
+          </div>
+        </div>
+
+        <div id="reportsListContainer" class="space-y-3"></div>
+      </div>
+    </section>
+
   </main>
 
   <!-- GAMIFICATION MODAL -->
@@ -523,6 +561,8 @@
 
     let subjects = safeLoadStorage('pc_subjects', [...DEFAULT_SUBJECTS]);
     let questions = safeLoadStorage('pc_questions', [...DEFAULT_QUESTIONS]);
+    let examReports = safeLoadStorage('pc_exam_reports', []);
+    if (!Array.isArray(examReports)) examReports = [];
     let userStats = safeLoadStorage('pc_stats', {
       stars: 5,
       streak: 1,
@@ -590,17 +630,35 @@
       playSoundEffect('click');
     }
 
+    function updateNavActive(viewName) {
+      const map = {
+        home: 'tabHome',
+        reports: 'tabReports',
+        bank: 'tabBank'
+      };
+      ['tabHome', 'tabReports', 'tabBank'].forEach(function(id) {
+        const btn = document.getElementById(id);
+        if (!btn) return;
+        const active = map[viewName] === id;
+        btn.className = active
+          ? 'btn-bouncy px-3 py-1.5 rounded-xl font-bold text-xs sm:text-sm bg-orange-500 text-white shadow'
+          : 'btn-bouncy px-3 py-1.5 rounded-xl font-bold text-xs sm:text-sm bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600';
+      });
+    }
+
     function switchView(viewName) {
       playSoundEffect('click');
       if ('speechSynthesis' in window) window.speechSynthesis.cancel();
-      ['viewHome', 'viewQuiz', 'viewResult', 'viewBank'].forEach(function(id) {
+      ['viewHome', 'viewQuiz', 'viewResult', 'viewBank', 'viewReports'].forEach(function(id) {
         const el = document.getElementById(id);
         if (el) el.classList.add('hidden');
       });
       const target = document.getElementById('view' + viewName.charAt(0).toUpperCase() + viewName.slice(1));
       if (target) target.classList.remove('hidden');
+      updateNavActive(viewName);
 
       if (viewName === 'home') renderSubjectCards();
+      if (viewName === 'reports') renderReportsView();
       if (viewName === 'bank') {
         populateBankDropdowns();
         renderCustomSubjectTags();
@@ -910,10 +968,42 @@
       const score = activeQuiz.length > 0 ? Math.round((correct / activeQuiz.length) * 100) : 0;
       const starsEarned = Math.max(1, Math.round(score / 20));
 
+      const studentName = document.getElementById('inputStudentName').value.trim() || 'Juara Cilik';
+      const gradeVal = document.getElementById('selectGrade').value;
+      const subjectLabel = document.getElementById('quizMetaSubject').textContent || (selectedSubject === 'ALL' ? 'Semua Mata Pelajaran' : selectedSubject);
+
       userStats.stars += starsEarned;
       userStats.completedCount += 1;
       if (score === 100) userStats.perfectCount += 1;
       saveStats();
+
+      const reportRecord = {
+        id: 'rep_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        createdAt: new Date().toISOString(),
+        studentName: studentName,
+        grade: gradeVal,
+        subjectLabel: subjectLabel,
+        mode: quizMode,
+        score: score,
+        correct: correct,
+        total: activeQuiz.length,
+        starsEarned: starsEarned,
+        perSubject: perSubject,
+        items: activeQuiz.map(function(q, idx) {
+          return {
+            subject: q.subject,
+            grade: q.grade,
+            question: q.question,
+            options: q.options.slice(),
+            answer: q.answer,
+            userAnswer: userAnswers[idx],
+            explanation: q.explanation || ''
+          };
+        })
+      };
+      examReports.unshift(reportRecord);
+      if (examReports.length > 100) examReports = examReports.slice(0, 100);
+      saveReports();
 
       if (score >= 70) {
         playSoundEffect('win');
@@ -1446,6 +1536,236 @@
       openGamificationModal();
     }
 
+    function saveReports() {
+      try {
+        localStorage.setItem('pc_exam_reports', JSON.stringify(examReports));
+      } catch (e) {}
+      updateReportBadge();
+    }
+
+    function updateReportBadge() {
+      const badge = document.getElementById('navReportCount');
+      if (badge) badge.textContent = String(examReports.length);
+    }
+
+    function formatReportDate(isoStr) {
+      try {
+        const d = new Date(isoStr);
+        if (isNaN(d.getTime())) return '';
+        return d.toLocaleString('id-ID', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit'
+        });
+      } catch (e) {
+        return '';
+      }
+    }
+
+    function populateReportFilter() {
+      const sel = document.getElementById('filterReportSubject');
+      if (!sel) return;
+      const prev = sel.value || 'ALL';
+      const names = new Set();
+      examReports.forEach(function(r) {
+        if (r.subjectLabel) names.add(r.subjectLabel);
+        if (r.perSubject) {
+          Object.keys(r.perSubject).forEach(function(s) { names.add(s); });
+        }
+      });
+      sel.innerHTML = '<option value="ALL">Semua Mata Pelajaran</option>';
+      Array.from(names).forEach(function(n) {
+        const opt = document.createElement('option');
+        opt.value = n;
+        opt.textContent = n;
+        sel.appendChild(opt);
+      });
+      if (Array.from(sel.options).some(function(o) { return o.value === prev; })) {
+        sel.value = prev;
+      }
+    }
+
+    function renderReportsView() {
+      populateReportFilter();
+      updateReportBadge();
+      const filterSub = document.getElementById('filterReportSubject').value || 'ALL';
+      const listEl = document.getElementById('reportsListContainer');
+
+      const filtered = filterSub === 'ALL'
+        ? examReports
+        : examReports.filter(function(r) {
+            return r.subjectLabel === filterSub || (r.perSubject && Object.prototype.hasOwnProperty.call(r.perSubject, filterSub));
+          });
+
+      const countEl = document.getElementById('reportStatCount');
+      const avgEl = document.getElementById('reportStatAvg');
+      const bestEl = document.getElementById('reportStatBest');
+
+      countEl.textContent = String(filtered.length);
+      if (filtered.length > 0) {
+        const sumScore = filtered.reduce(function(acc, r) { return acc + (Number(r.score) || 0); }, 0);
+        const maxScore = filtered.reduce(function(max, r) { return Math.max(max, Number(r.score) || 0); }, 0);
+        avgEl.textContent = String(Math.round(sumScore / filtered.length));
+        bestEl.textContent = String(maxScore);
+      } else {
+        avgEl.textContent = '0';
+        bestEl.textContent = '0';
+      }
+
+      listEl.innerHTML = '';
+      if (filtered.length === 0) {
+        listEl.innerHTML = '<div class="text-center py-10 rounded-2xl border-2 border-dashed border-slate-200 dark:border-slate-700 text-sm text-slate-400">Belum ada riwayat hasil ujian tersimpan. Selesaikan satu sesi tryout untuk melihat laporannya di sini.</div>';
+        return;
+      }
+
+      filtered.forEach(function(rep) {
+        const card = document.createElement('div');
+        card.className = 'p-4 sm:p-5 rounded-2xl border-2 border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-700/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4';
+
+        const left = document.createElement('div');
+        left.className = 'space-y-1';
+        const modeText = rep.mode === 'practice' ? 'Latihan Santai' : 'Simulasi Ujian';
+        const gradeText = rep.grade && rep.grade !== 'all' ? 'Kelas ' + rep.grade + ' SD' : 'Semua Kelas';
+
+        const topRow = document.createElement('div');
+        topRow.className = 'flex flex-wrap items-center gap-2 text-xs font-bold text-slate-500 dark:text-slate-400';
+        topRow.textContent = formatReportDate(rep.createdAt) + ' • ' + modeText + ' • ' + gradeText;
+
+        const titleRow = document.createElement('div');
+        titleRow.className = 'font-bold text-base text-slate-800 dark:text-white';
+        titleRow.textContent = (rep.studentName || 'Juara Cilik') + ' — ' + (rep.subjectLabel || 'Tryout');
+
+        const detailRow = document.createElement('div');
+        detailRow.className = 'text-xs font-semibold text-slate-600 dark:text-slate-300';
+        detailRow.textContent = 'Benar ' + rep.correct + '/' + rep.total + ' soal • +' + (rep.starsEarned || 0) + ' ⭐';
+
+        left.appendChild(topRow);
+        left.appendChild(titleRow);
+        left.appendChild(detailRow);
+
+        const right = document.createElement('div');
+        right.className = 'flex items-center gap-2.5 self-end sm:self-center';
+
+        const scoreBadge = document.createElement('div');
+        scoreBadge.className = 'px-3.5 py-2 rounded-2xl font-display font-bold text-lg ' + (
+          rep.score >= 70
+            ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300'
+            : 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300'
+        );
+        scoreBadge.textContent = 'Nilai ' + rep.score;
+
+        const openBtn = document.createElement('button');
+        openBtn.type = 'button';
+        openBtn.className = 'btn-bouncy px-3.5 py-2 rounded-xl bg-sky-500 hover:bg-sky-600 text-white font-bold text-xs';
+        openBtn.textContent = 'Lihat Rincian';
+        openBtn.addEventListener('click', function() { openSavedReport(rep.id); });
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn-bouncy px-3.5 py-2 rounded-xl bg-rose-100 hover:bg-rose-200 text-rose-700 font-bold text-xs';
+        delBtn.textContent = 'Hapus';
+        delBtn.addEventListener('click', function() { deleteReport(rep.id); });
+
+        right.appendChild(scoreBadge);
+        right.appendChild(openBtn);
+        right.appendChild(delBtn);
+
+        card.appendChild(left);
+        card.appendChild(right);
+        listEl.appendChild(card);
+      });
+    }
+
+    function openSavedReport(reportId) {
+      const rep = examReports.find(function(r) { return r.id === reportId; });
+      if (!rep) return;
+      playSoundEffect('click');
+
+      document.getElementById('resultScore').textContent = String(rep.score);
+      document.getElementById('resultCorrect').textContent = rep.correct + '/' + rep.total;
+      document.getElementById('resultStarsEarned').textContent = '+' + (rep.starsEarned || 0) + ' ⭐';
+      document.getElementById('resultHeadline').textContent =
+        rep.score >= 85 ? 'Luar Biasa! Kamu Juara!' : rep.score >= 70 ? 'Bagus Sekali! Terus Pertahankan!' : 'Semangat Belajar! Yuk Coba Lagi!';
+      document.getElementById('resultSubtitle').textContent =
+        'Laporan hasil milik ' + (rep.studentName || 'Juara Cilik') + ' (' + formatReportDate(rep.createdAt) + ').';
+
+      const reportList = document.getElementById('subjectReportList');
+      reportList.innerHTML = '';
+      const perSub = rep.perSubject || {};
+      Object.keys(perSub).forEach(function(sub) {
+        const stat = perSub[sub];
+        const pct = stat.total > 0 ? Math.round((stat.correct / stat.total) * 100) : 0;
+        const itemDiv = document.createElement('div');
+        itemDiv.innerHTML =
+          '<div class="flex justify-between text-xs font-bold mb-1">' +
+            '<span>' + sub + '</span>' +
+            '<span>' + stat.correct + '/' + stat.total + ' Benar (' + pct + '%)</span>' +
+          '</div>' +
+          '<div class="w-full h-2.5 bg-slate-200 dark:bg-slate-600 rounded-full overflow-hidden">' +
+            '<div class="h-full ' + (pct >= 75 ? 'bg-emerald-500' : 'bg-amber-500') + '" style="width:' + pct + '%"></div>' +
+          '</div>';
+        reportList.appendChild(itemDiv);
+      });
+
+      const items = Array.isArray(rep.items) ? rep.items : [];
+      activeQuiz = items;
+      userAnswers = items.map(function(it) { return it.userAnswer; });
+      const wrongCount = items.filter(function(it) { return it.userAnswer !== it.answer; }).length;
+      document.getElementById('btnRetryWrong').classList.toggle('hidden', wrongCount === 0);
+
+      const reviewList = document.getElementById('reviewList');
+      reviewList.innerHTML = '';
+      const letters = ['A', 'B', 'C', 'D'];
+      items.forEach(function(q, i) {
+        const isCorrect = q.userAnswer === q.answer;
+        const userAnsText = (q.userAnswer !== null && q.userAnswer !== undefined) ? letters[q.userAnswer] + '. ' + q.options[q.userAnswer] : 'Tidak dijawab';
+        const correctAnsText = letters[q.answer] + '. ' + q.options[q.answer];
+
+        const card = document.createElement('div');
+        card.className = 'p-5 rounded-3xl bg-white dark:bg-slate-800 border-2 ' + (isCorrect ? 'border-emerald-300' : 'border-rose-300') + ' space-y-2';
+        card.innerHTML =
+          '<div class="flex items-center justify-between text-xs font-bold">' +
+            '<span class="px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-700">No. ' + (i + 1) + ' • ' + q.subject + '</span>' +
+            '<span class="' + (isCorrect ? 'text-emerald-600' : 'text-rose-600') + '">' + (isCorrect ? '✅ Benar' : '❌ Perlu Dipelajari') + '</span>' +
+          '</div>' +
+          '<div class="font-bold text-base">' + q.question + '</div>' +
+          '<div class="text-xs space-y-1">' +
+            '<div>Jawabanmu: <strong class="' + (isCorrect ? 'text-emerald-600' : 'text-rose-600') + '">' + userAnsText + '</strong></div>' +
+            '<div>Kunci Jawaban: <strong class="text-emerald-600">' + correctAnsText + '</strong></div>' +
+          '</div>' +
+          '<div class="p-3 rounded-2xl bg-amber-50 dark:bg-slate-700/60 text-xs text-slate-700 dark:text-slate-200">' +
+            '💡 <strong>Pembahasan:</strong> ' + (q.explanation || 'Pelajari kembali materi terkait pada buku catatanmu.') +
+          '</div>';
+        reviewList.appendChild(card);
+      });
+
+      ['viewHome', 'viewQuiz', 'viewResult', 'viewBank', 'viewReports'].forEach(function(id) {
+        const el = document.getElementById(id);
+        if (el) el.classList.add('hidden');
+      });
+      document.getElementById('viewResult').classList.remove('hidden');
+      updateNavActive('reports');
+    }
+
+    function deleteReport(reportId) {
+      if (!confirm('Hapus catatan hasil ujian ini?')) return;
+      examReports = examReports.filter(function(r) { return r.id !== reportId; });
+      saveReports();
+      renderReportsView();
+      playSoundEffect('click');
+    }
+
+    function clearAllReports() {
+      if (examReports.length === 0) return;
+      if (!confirm('Hapus seluruh riwayat hasil laporan ujian yang tersimpan?')) return;
+      examReports = [];
+      saveReports();
+      renderReportsView();
+      playSoundEffect('click');
+    }
+
     function saveBank() {
       try {
         localStorage.setItem('pc_subjects', JSON.stringify(subjects));
@@ -1470,6 +1790,7 @@
       } catch (e) {}
       document.getElementById('btnSoundToggle').textContent = userStats.soundOn ? '🔊' : '🔇';
       saveStats();
+      updateReportBadge();
       renderSubjectCards();
     }
 
